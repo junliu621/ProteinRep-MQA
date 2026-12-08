@@ -1,20 +1,8 @@
 # ProteinRep-MQA
 
-**ProteinRep-MQA** is a systematic evaluation framework for investigating
-structural model quality signals encoded in pretrained protein representations.
-The predictors support residue-level lDDT and decoy-level TM-score.
-
-The framework evaluates pretrained representations from six protein models,
-including ESM-2, ESM-3, SaProt, ProstT5, ESM-IF1, and ProteinMPNN, and examines
-three complementary aspects of their utility for protein model quality
-assessment:
-
-1. **Representation-space sensitivity** - whether structural quality is
-   reflected in pretrained representation spaces.
-2. **Direct quality decodability** - whether a lightweight head can predict
-   residue-level lDDT and decoy-level TM-score from frozen representations.
-3. **Feature augmentation** - how pretrained representations affect performance
-   when integrated into the established DeepAccNet framework.
+**ProteinRep-MQA** trains predictors for residue-level lDDT and model-level
+TM-score. It can score new candidate structures using their features and select
+the highest-scoring model for each target.
 
 ## Overview
 
@@ -22,30 +10,9 @@ assessment:
   <img src="assets/framework.png" width="850" alt="Framework A and B for lDDT and TM-score prediction">
 </p>
 
-ProteinRep-MQA evaluates pretrained protein representations through native-decoy
-representation-space analysis, direct quality decoding from frozen
-representations (Framework A), and representation-augmented DeepAccNet
-(Framework B).
-
-## Models
-
-| Model | Checkpoint | Representation | Standalone head | DeepAccNet projection |
-| --- | --- | ---: | --- | --- |
-| ESM-2 | `esm2_t33_650M_UR50D` | `L x 1280` | - | 512-256-64 |
-| ESM-3 | `esm3-open` | `L x 1536` | 512-256-128 | 512-256-64 |
-| SaProt | `SaProt_650M_AF2` | `L x 1280` | 512-256-128 | 512-256-64 |
-| ProstT5 | `Rostlab/ProstT5` | `L x 1024` | 512-256-128 | 512-256-64 |
-| ESM-IF1 | `esm_if1_gvp4_t16_142M_UR50` | `L x 512` | 512-256-128 | 512-256-64 |
-| ProteinMPNN | `v_48_020` | `L x 128` | 512-256-128 | 512-256-64 |
-
-The default standalone predictor reproduces the MLP architecture used in the
-study. An optional linear prediction head is available with `--head linear`.
-ProteinMPNN is a structure-conditioned sequence-design model rather than a
-protein language model, but its encoder representation is handled through the
-same interface.
-
-The merged DeepAccNet implementation is checkpoint-compatible with the
-representation-augmented DeepAccNet models used in the experiments.
+Framework A trains a standalone predictor on frozen residue embeddings.
+Framework B combines those embeddings with DeepAccNet features. Both frameworks
+provide separate predictors for lDDT and TM-score.
 
 ## Installation
 
@@ -71,6 +38,7 @@ python -m pip install -e .
 | Framework B · lDDT | `mqa-train-fusion` | `mqa-predict-fusion` | Residue embeddings and DeepAccNet features |
 | Framework A · TM-score | `mqa-train-tm --framework standalone` | `mqa-predict-tm` | Residue embeddings |
 | Framework B · TM-score | `mqa-train-tm --framework fusion` | `mqa-predict-tm` | Residue embeddings and DeepAccNet features |
+| Top-1 model selection | | `mqa-select-top1` | Per-model predictions CSV |
 
 `scripts/build_manifest.py` creates the CSV that points each command to the
 candidate models' feature files. Prediction takes a trained checkpoint and
@@ -281,6 +249,40 @@ For both frameworks, `predictions.csv` contains one `pred_tm_score` per
 candidate model. Prediction manifests can omit the `tm_score` column.
 The [TM-score workflow](docs/tm_score.md) gives the manifest formats,
 training settings, and legacy checkpoint options.
+
+## Top-1 Model Selection
+
+Run `mqa-select-top1` on the `predictions.csv` from either framework. It
+writes one row per target, retaining the candidate with the highest predicted
+score. When scores are tied, it selects the candidate whose decoy ID sorts
+first. Supply a per-model prediction table. For lDDT, use the mean predicted
+lDDT of each model.
+
+Use `pred_tm_score` for TM-score, `predicted_global_lddt` for Framework A
+lDDT, or `global_lddt` for Framework B lDDT. The command detects the column
+when exactly one of these is present. Use `--score-column` to choose a
+prediction column explicitly if needed. Selection uses predicted scores and
+requires no reference labels or native structures.
+
+### Example prediction tables
+
+The files in [examples/top1](examples/top1/) contain synthetic predictions
+for two targets. You can run these commands immediately after installation.
+
+```bash
+mqa-select-top1 --predictions examples/top1/tm_predictions.csv \
+  --output outputs/example_tm_top1.csv
+
+mqa-select-top1 --predictions examples/top1/standalone_lddt_predictions.csv \
+  --output outputs/example_standalone_lddt_top1.csv
+
+mqa-select-top1 --predictions examples/top1/fusion_lddt_predictions.csv \
+  --output outputs/example_fusion_lddt_top1.csv
+```
+
+The TM-score example selects `model_2` for `target_1` and `model_1` for
+`target_2`. To rank your own candidates, pass the `predictions.csv` produced
+by your prediction command.
 
 ## Model Weights
 
