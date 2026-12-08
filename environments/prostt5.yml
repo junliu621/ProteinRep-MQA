@@ -11,5 +11,5 @@ dependencies:
       - tokenizers==0.15.2
       - torch==2.7.1
       - transformers==4.38.2
-      - "-e ."
+      - "-e .."
 

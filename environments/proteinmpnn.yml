@@ -8,5 +8,5 @@ dependencies:
       - biopython==1.86
       - numpy==2.2.6
       - torch==2.8.0
-      - "-e ."
+      - "-e .."
 

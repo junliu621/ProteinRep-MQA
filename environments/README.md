@@ -22,6 +22,19 @@ files instead of the machine-specific CUDA nightly builds that were present in
 some local environments. Select a PyTorch/CUDA build compatible with the host
 driver when GPU extraction is required.
 
+The pinned `torch==2.6.0` build does not cover Blackwell GPUs (compute
+capability `sm_120`, such as the RTX 50 series). On those cards
+`torch.cuda.is_available()` still returns `True` while every kernel launch
+fails with `no kernel image is available for execution on the device`, and the
+default `--device auto` selects that unusable GPU. Install a CUDA 12.8 build of
+PyTorch instead, for example
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+or pass `--device cpu` to the training and prediction commands.
+
 Observed local environments are recorded below for provenance. The `+cu128`
 and development builds are hardware-specific observations, not portable pins:
 
