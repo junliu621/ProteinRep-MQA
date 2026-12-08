@@ -26,9 +26,13 @@ def lddt_rows(args):
             root = Path(args.feature_root).resolve()
             feature = root / target / f"{decoy}.features.npz"
             native = root / target / "native.features.npz"
-            if not feature.exists() or not native.exists():
+            if not feature.is_file():
                 continue
-            row.update({"feature": str(feature), "native": str(native)})
+            row["feature"] = str(feature)
+            if not args.prediction:
+                if not native.is_file():
+                    continue
+                row["native"] = str(native)
         rows.append(row)
     return rows
 
@@ -86,6 +90,8 @@ def main() -> None:
     parser.add_argument("--label-root", help="lDDT label files")
     parser.add_argument("--tm-labels", help="CSV with target, decoy, tm_score columns")
     parser.add_argument("--feature-root")
+    parser.add_argument("--prediction", action="store_true",
+                        help="Build an lDDT inference manifest using only candidate-model features")
     parser.add_argument("--output", required=True)
     parser.add_argument("--embedding-suffix", default=".npz")
     args = parser.parse_args()
@@ -93,6 +99,8 @@ def main() -> None:
         parser.error("lDDT requires --embedding-root and uses --label-root for labels")
     if args.task == "tm" and (not (args.embedding_root or args.feature_root) or args.label_root):
         parser.error("TM requires at least one feature root and uses --tm-labels for labels")
+    if args.prediction and (args.task != "lddt" or args.label_root):
+        parser.error("--prediction is for lDDT manifests without --label-root")
     if not args.embedding_suffix:
         parser.error("--embedding-suffix cannot be empty")
     rows = tm_rows(args) if args.task == "tm" else lddt_rows(args)
