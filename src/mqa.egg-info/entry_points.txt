@@ -1,6 +1,9 @@
 [console_scripts]
 mqa-extract = mqa.extractors.cli:main
 mqa-predict-fusion = mqa.predict_fusion:main
-mqa-test-head = mqa.test_head:main
+mqa-predict-head = mqa.predict_head:main
+mqa-predict-tm = mqa.tm:predict
+mqa-select-top1 = mqa.select_top1:main
 mqa-train-fusion = mqa.train_fusion:main
 mqa-train-head = mqa.train_head:main
+mqa-train-tm = mqa.tm:train
