@@ -1,13 +1,54 @@
-# Reproducible environments
+# ProteinRep-MQA
 
-Use separate environments for extraction backends. In particular, fair-esm and
-ESM-3 both install an import package named `esm` and must not share an
-environment.
+**ProteinRep-MQA** trains predictors for residue-level lDDT and model-level
+TM-score. It can score new candidate structures using their features and select
+the highest-scoring model for each target.
 
-Create an environment from the repository root:
+## Overview
+
+<p align="center">
+  <img src="assets/framework.png" width="850" alt="Framework A and B for lDDT and TM-score prediction">
+</p>
+
+Framework A trains a standalone predictor on frozen residue embeddings.
+Framework B combines those embeddings with DeepAccNet features. Both frameworks
+provide separate predictors for lDDT and TM-score.
+
+## Installation
+
+Create the training environment from the repository root:
 
 ```bash
 conda env create -f environments/core.yml
+conda activate mqa-core
+```
+
+The environment file installs this repository in editable mode through
+`pip -e .`. If the command-line tools are not available, or after editing the
+source code, rerun:
+
+```bash
+python -m pip install -e .
+```
+
+| Task | Training command | Prediction command | Inputs for prediction |
+| --- | --- | --- | --- |
+| Extract residue embeddings | | `mqa-extract` | Sequence or structure files, depending on the extractor |
+| Framework A · lDDT | `mqa-train-head` | `mqa-predict-head` | Residue embeddings |
+| Framework B · lDDT | `mqa-train-fusion` | `mqa-predict-fusion` | Residue embeddings and DeepAccNet features |
+| Framework A · TM-score | `mqa-train-tm --framework standalone` | `mqa-predict-tm` | Residue embeddings |
+| Framework B · TM-score | `mqa-train-tm --framework fusion` | `mqa-predict-tm` | Residue embeddings and DeepAccNet features |
+| Top-1 model selection | | `mqa-select-top1` | Per-model predictions CSV |
+
+`scripts/build_manifest.py` creates the CSV that points each command to the
+candidate models' feature files. Prediction takes a trained checkpoint and
+candidate-model features. Reference labels and native structures are used to
+prepare training and validation data.
+
+Feature extraction uses separate reproducible environments because fair-esm and
+ESM-3 both provide an `esm` Python package:
+
+```bash
 conda env create -f environments/esm2_esmif1.yml
 conda env create -f environments/esm3.yml
 conda env create -f environments/saprot.yml
@@ -16,56 +57,273 @@ conda env create -f environments/proteinmpnn.yml
 conda env create -f environments/deepaccnet.yml
 ```
 
-The pinned application/library versions follow the environments in which the
-project code was developed. PyTorch is pinned to a stable release in the public
-files instead of the machine-specific CUDA nightly builds that were present in
-some local environments. Select a PyTorch/CUDA build compatible with the host
-driver when GPU extraction is required.
+See [environment notes](environments/README.md) for CUDA, Foldseek, PyRosetta,
+and weight boundaries.
 
-The pinned `torch==2.6.0` build does not cover Blackwell GPUs (compute
-capability `sm_120`, such as the RTX 50 series). On those cards
-`torch.cuda.is_available()` still returns `True` while every kernel launch
-fails with `no kernel image is available for execution on the device`, and the
-default `--device auto` selects that unusable GPU. Install a CUDA 12.8 build of
-PyTorch instead, for example
+SaProt additionally requires the Foldseek executable. ProteinMPNN requires an
+upstream [ProteinMPNN](https://github.com/dauparas/ProteinMPNN) checkout and its
+`v_48_020.pt` checkpoint. DeepAccNet feature generation requires an upstream
+[DeepAccNet](https://github.com/hiranumn/DeepAccNet) checkout and a separately
+licensed PyRosetta installation.
 
-```bash
-pip install torch --index-url https://download.pytorch.org/whl/cu128
+## Feature Extraction
+
+All extractors write compressed NPZ files with one required array:
+
+```text
+embedding: float32 [L, D]
 ```
 
-or pass `--device cpu` to the training and prediction commands.
+Metadata such as `model_name`, `source`, `sequence`, and `chain_ids` is stored
+when available.
 
-Observed local environments are recorded below for provenance. The `+cu128`
-and development builds are hardware-specific observations, not portable pins:
-
-| Task | Python | PyTorch | NumPy | Main packages |
-| --- | --- | --- | --- | --- |
-| Head training | 3.10.19 | 2.6.0+cu124 | 2.2.6 | SciPy 1.15.3, tqdm 4.67.3 |
-| ESM-2 | 3.10.20 | 2.12.0.dev+cu128 | 2.2.6 | fair-esm 2.0.0 |
-| ESM-IF1 | 3.9.25 | 2.8.0+cu128 | 1.26.4 | fair-esm 2.0.0 |
-| SaProt | 3.10.20 | 2.12.0.dev+cu128 | 1.25.2 | transformers 4.28.0, tokenizers 0.13.3, Biopython 1.81 |
-| ProstT5 | 3.10.20 | 2.7.1+cu128 | 1.26.4 | transformers 4.38.2, tokenizers 0.15.2, sentencepiece 0.2.1 |
-| ProteinMPNN | 3.10.20 | 2.12.0.dev+cu128 | 2.2.6 | Biopython 1.86 |
-| DeepAccNet | 3.10.20 | 2.11.0+cu128 | 2.2.6 | SciPy 1.15.3, PyRosetta 2024.18 |
-
-PyRosetta is deliberately absent from `deepaccnet.yml`. It has separate license
-terms and must be installed from an authorized PyRosetta distribution. Foldseek
-is an external executable and must be installed separately for SaProt.
-
-Model weights are not environment dependencies and are never downloaded by the
-environment files.
-
-Source checkouts used by adapters can be pinned independently:
+Sequence models take FASTA input:
 
 ```bash
-git clone https://github.com/dauparas/ProteinMPNN.git
-git -C ProteinMPNN checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57
-
-git clone https://github.com/hiranumn/DeepAccNet.git
-git -C DeepAccNet checkout cc3c191d03b35352f6b49bf6162b275f815c8244
+mqa-extract --feature esm2 --input proteins.fasta --output features/esm2
+mqa-extract --feature prostt5 --input proteins.fasta --output features/prostt5
 ```
 
-The ESM-3 environment installs upstream commit
-`6e89bf7d127b06e95d8243c020936cd67d862229`. The inspected SaProt utility
-checkout was `e91e4858b55944523f1f8d385f7b96a0d3d34c1d`; the extractor itself uses
-the Hugging Face checkpoint plus an external Foldseek executable.
+Structure models take one PDB/mmCIF file or a directory tree:
+
+```bash
+mqa-extract --feature esm3 --input structures --output features/esm3
+mqa-extract --feature esmif1 --input structures --output features/esmif1
+mqa-extract --feature saprot --input structures --output features/saprot \
+  --model-path /path/to/SaProt_650M_AF2 --foldseek /path/to/foldseek
+mqa-extract --feature proteinmpnn --input structures --output features/proteinmpnn \
+  --proteinmpnn-repo /path/to/ProteinMPNN
+```
+
+ESM-3 processes all chains by default; pass `--chain A` to restrict it to one
+chain. The other structure extractors also accept `--chain`.
+
+The ProteinMPNN extractor captures the last encoder layer through a forward
+hook, so the upstream repository does not need to be patched.
+
+## Manifests
+
+Each CSV row identifies one candidate model and gives the paths to its features.
+Relative paths are resolved from the manifest's directory. Prediction uses
+`target,decoy,embedding` for Framework A and
+`target,decoy,feature,embedding` for Framework B. The `feature` column points to
+a DeepAccNet `.features.npz` file.
+
+Example Framework A prediction manifest
+
+```csv
+target,decoy,embedding
+protein_1,model_1,features/protein_1/model_1.npz
+```
+
+To build a prediction manifest from a directory containing one subdirectory per
+target, pass `--prediction` and the feature directories. Include
+`--feature-root features/deepaccnet` for Framework B.
+
+```bash
+python scripts/build_manifest.py --prediction \
+  --embedding-root features/esm3 --output manifests/esm3_predict.csv
+```
+
+Example Framework A lDDT training manifest
+
+```csv
+target,decoy,embedding,label
+protein_1,model_1,features/protein_1/model_1.npz,labels/protein_1/model_1.json
+```
+
+Example Framework B lDDT training manifest
+
+```csv
+target,decoy,feature,embedding,native
+protein_1,model_1,deepaccnet/protein_1/model_1.features.npz,features/protein_1/model_1.npz,deepaccnet/protein_1/native.features.npz
+```
+
+Labels may be JSON files with `local_lddt[chain][residue_index]` values, or NPZ
+files with a `local_lddt`/`lddt` array and optional boolean `mask`. A helper can
+build manifests from matching directory trees:
+
+```bash
+python scripts/build_manifest.py \
+  --embedding-root features/esm3 \
+  --label-root labels \
+  --output manifests/esm3_train.csv
+```
+
+## Framework A · lDDT
+
+```bash
+mqa-train-head \
+  --feature esm3 \
+  --train-manifest manifests/train.csv \
+  --valid-manifest manifests/valid.csv \
+  --output outputs/esm3_head
+
+mqa-predict-head \
+  --checkpoint outputs/esm3_head/best.pt \
+  --manifest manifests/esm3_predict.csv \
+  --output outputs/esm3_head_predictions
+```
+
+Prediction writes the mean predicted lDDT of each model to `predictions.csv`
+and the individual residue scores to `residue_scores.csv` and per-model NPZ
+files. Embeddings produced by `mqa-extract` are already residue-aligned. For
+legacy arrays that include a token at each end, pass `--trim-terminal-tokens`.
+
+For an older state-dict-only checkpoint, supply the matching feature name with
+`--feature`.
+
+## Framework B · lDDT
+
+DeepAccNet features must first be generated as `.features.npz` files with the
+original DeepAccNet program. ProteinRep-MQA reads these files but does not
+generate them.
+
+```bash
+mqa-train-fusion \
+  --feature saprot \
+  --train-manifest manifests/fusion_train.csv \
+  --valid-manifest manifests/fusion_valid.csv \
+  --output outputs/saprot_fusion
+
+mqa-predict-fusion \
+  --checkpoint outputs/saprot_fusion/best.pt \
+  --manifest manifests/fusion_predict.csv \
+  --output outputs/saprot_fusion_predictions
+```
+
+Fusion prediction writes `predictions.csv` with one row per protein model,
+`residue_scores.csv` with one row per residue, `predictions.json`, and one NPZ
+prediction file per model. New fusion training runs save `last.pt` and
+`best.pt` in the selected output directory.
+
+Old experiment checkpoints may use a `.pkl` extension and may not contain
+feature metadata. For one of those trusted legacy files only, supply the
+matching feature and allow legacy pickle loading:
+
+```bash
+mqa-predict-fusion --checkpoint /path/to/best.pkl --feature esm3 \
+  --manifest manifests/fusion_test.csv --output outputs/esm3_fusion_test \
+  --allow-legacy-pickle
+```
+
+The final flag is required only for trusted historical DeepAccNet checkpoints
+that contain NumPy training-history objects and cannot use PyTorch's restricted
+weights-only loader.
+
+## Framework A · TM-score
+
+The standalone predictor averages the scalar outputs of a residue-wise MLP
+over each candidate model. Validation and prediction clip the resulting
+TM-score to `[0, 1]`.
+
+```bash
+mqa-train-tm --framework standalone --feature esm3 \
+  --train-manifest manifests/tm_head_train.csv --valid-manifest manifests/tm_head_valid.csv \
+  --output outputs/esm3_tm
+
+mqa-predict-tm --checkpoint outputs/esm3_tm/best.pt \
+  --manifest manifests/tm_head_predict.csv --output outputs/esm3_tm_predictions
+```
+
+## Framework B · TM-score
+
+The fusion predictor mean-pools the final pairwise ResNet features across both
+residue axes. A `128 → 64 → 1` head with ELU and a final sigmoid outputs one
+TM-score per candidate model. An unaugmented DeepAccNet baseline is also
+available.
+
+```bash
+mqa-train-tm --framework fusion --feature esm3 \
+  --train-manifest manifests/tm_fusion_train.csv --valid-manifest manifests/tm_fusion_valid.csv \
+  --output outputs/esm3_fusion_tm
+
+mqa-predict-tm --checkpoint outputs/esm3_fusion_tm/best.pt \
+  --manifest manifests/tm_fusion_predict.csv --output outputs/esm3_fusion_tm_predictions
+```
+
+For both frameworks, `predictions.csv` contains one `pred_tm_score` per
+candidate model. Prediction manifests can omit the `tm_score` column.
+The [TM-score workflow](docs/tm_score.md) gives the manifest formats,
+training settings, and legacy checkpoint options.
+
+## Top-1 Model Selection
+
+Run `mqa-select-top1` on the `predictions.csv` from either framework. It
+writes one row per target, retaining the candidate with the highest predicted
+score. When scores are tied, it selects the candidate whose decoy ID sorts
+first. Supply a per-model prediction table. For lDDT, use the mean predicted
+lDDT of each model.
+
+Use `pred_tm_score` for TM-score, `predicted_global_lddt` for Framework A
+lDDT, or `global_lddt` for Framework B lDDT. The command detects the column
+when exactly one of these is present. Use `--score-column` to choose a
+prediction column explicitly if needed. Selection uses predicted scores and
+requires no reference labels or native structures.
+
+The selector is also available as a single Python script,
+[`src/mqa/select_top1.py`](src/mqa/select_top1.py). The
+[PDB-to-Top-1 example](examples/pdb_to_top1/) includes input structures,
+extracted features, manifests, model predictions, and the selected candidates.
+
+## Model Weights
+
+Choose a checkpoint with `--checkpoint`, your input CSV with `--manifest`,
+and the results directory with `--output`. The examples use placeholder
+manifest paths.
+
+### lDDT checkpoints
+
+The standalone lDDT models are in [`weights/head/`](weights/head/) and the
+DeepAccNet fusion models are in [`weights/fusion/`](weights/fusion/).
+
+```bash
+# Predict residue-level lDDT with DeepAccNet and ESM-3 features.
+mqa-predict-fusion \
+  --checkpoint weights/fusion/esm3.pt \
+  --manifest manifests/fusion_predict.csv \
+  --output outputs/esm3_fusion_predictions
+
+# Predict residue-level lDDT from ESM-3 features.
+mqa-predict-head \
+  --checkpoint weights/head/esm3.pt \
+  --manifest manifests/esm3_predict.csv \
+  --output outputs/esm3_head_predictions
+```
+
+### TM-score checkpoints
+
+The standalone TM-score models are in [`weights/tm_head/`](weights/tm_head/)
+and the DeepAccNet-based models are in [`weights/tm_fusion/`](weights/tm_fusion/).
+Both commands below produce one predicted TM-score per candidate structure.
+
+```bash
+# Framework A: use ESM-3 features.
+mqa-predict-tm --checkpoint weights/tm_head/esm3.pt \
+  --manifest manifests/tm_head_test.csv --output outputs/esm3_tm_test
+
+# Framework B: use DeepAccNet and ESM-3 features.
+mqa-predict-tm --checkpoint weights/tm_fusion/esm3.pt \
+  --manifest manifests/tm_fusion_test.csv --output outputs/esm3_fusion_tm_test
+```
+
+The feature extractors use the upstream backbone checkpoints linked below.
+
+## External Resources
+
+- [DeepAccNet](https://github.com/hiranumn/DeepAccNet)
+- [ESM-2 and ESM-IF1](https://github.com/facebookresearch/esm)
+- [ESM-3](https://github.com/evolutionaryscale/esm)
+- [SaProt](https://github.com/westlake-repl/SaProt)
+- [ProstT5](https://huggingface.co/Rostlab/ProstT5)
+- [ProteinMPNN](https://github.com/dauparas/ProteinMPNN)
+
+## Citation
+
+If you find ProteinRep-MQA useful, please cite:
+
+> Qihang Zhen, Jun Liu, Lei Xie, Haodong Wang, Bo Li, Guijun Zhang, Yang Zhang.
+> **Pretrained protein representations encode signals of structural model quality.**
+> Manuscript in preparation.
+
+A BibTeX entry will be provided upon publication.
