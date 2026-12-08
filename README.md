@@ -64,17 +64,18 @@ source code, rerun:
 python -m pip install -e .
 ```
 
-Editable installation creates the following commands:
+| Task | Training command | Prediction command | Inputs for prediction |
+| --- | --- | --- | --- |
+| Extract residue embeddings | | `mqa-extract` | Sequence or structure files, depending on the extractor |
+| Framework A · lDDT | `mqa-train-head` | `mqa-predict-head` | Residue embeddings |
+| Framework B · lDDT | `mqa-train-fusion` | `mqa-predict-fusion` | Residue embeddings and DeepAccNet features |
+| Framework A · TM-score | `mqa-train-tm --framework standalone` | `mqa-predict-tm` | Residue embeddings |
+| Framework B · TM-score | `mqa-train-tm --framework fusion` | `mqa-predict-tm` | Residue embeddings and DeepAccNet features |
 
-```text
-mqa-extract
-mqa-train-head
-mqa-test-head
-mqa-train-fusion
-mqa-predict-fusion
-mqa-train-tm
-mqa-predict-tm
-```
+`scripts/build_manifest.py` creates the CSV that points each command to the
+candidate models' feature files. Prediction takes a trained checkpoint and
+candidate-model features. Reference labels and native structures are used to
+prepare training and validation data.
 
 Feature extraction uses separate reproducible environments because fair-esm and
 ESM-3 both provide an `esm` Python package:
@@ -134,17 +135,36 @@ hook, so the upstream repository does not need to be patched.
 
 ## Manifests
 
-Training and testing are driven by CSV manifests, which keeps machine-specific
-paths out of the source. Relative paths are resolved from the manifest file.
+Each CSV row identifies one candidate model and gives the paths to its features.
+Relative paths are resolved from the manifest's directory. Prediction uses
+`target,decoy,embedding` for Framework A and
+`target,decoy,feature,embedding` for Framework B. The `feature` column points to
+a DeepAccNet `.features.npz` file.
 
-Standalone head manifest:
+Example Framework A prediction manifest
+
+```csv
+target,decoy,embedding
+protein_1,model_1,features/protein_1/model_1.npz
+```
+
+To build a prediction manifest from a directory containing one subdirectory per
+target, pass `--prediction` and the feature directories. Include
+`--feature-root features/deepaccnet` for Framework B.
+
+```bash
+python scripts/build_manifest.py --prediction \
+  --embedding-root features/esm3 --output manifests/esm3_predict.csv
+```
+
+Example Framework A lDDT training manifest
 
 ```csv
 target,decoy,embedding,label
 protein_1,model_1,features/protein_1/model_1.npz,labels/protein_1/model_1.json
 ```
 
-Fusion manifest:
+Example Framework B lDDT training manifest
 
 ```csv
 target,decoy,feature,embedding,native
@@ -162,7 +182,7 @@ python scripts/build_manifest.py \
   --output manifests/esm3_train.csv
 ```
 
-## Standalone Head
+## Framework A · lDDT
 
 ```bash
 mqa-train-head \
@@ -171,15 +191,16 @@ mqa-train-head \
   --valid-manifest manifests/valid.csv \
   --output outputs/esm3_head
 
-mqa-test-head \
+mqa-predict-head \
   --checkpoint outputs/esm3_head/best.pt \
-  --manifest manifests/test.csv \
-  --output outputs/esm3_head_test
+  --manifest manifests/esm3_predict.csv \
+  --output outputs/esm3_head_predictions
 ```
 
-Testing writes `predictions.csv` with one row per protein model,
-`residue_scores.csv` with one row per residue, `metrics.json`, and one NPZ
-prediction file per model.
+Prediction writes the mean predicted lDDT of each model to `predictions.csv`
+and the individual residue scores to `residue_scores.csv` and per-model NPZ
+files. Embeddings produced by `mqa-extract` are already residue-aligned. For
+legacy arrays that include a token at each end, pass `--trim-terminal-tokens`.
 
 Use `--head linear` for the additional `Linear(D, 1)` baseline. For an old
 state-dict-only checkpoint, add its representation name, for example
@@ -187,7 +208,7 @@ state-dict-only checkpoint, add its representation name, for example
 head weights are supported without conversion. No historical standalone ESM-2
 head is claimed here.
 
-## DeepAccNet Fusion
+## Framework B · lDDT
 
 DeepAccNet features must first be generated as `.features.npz` files with the
 original DeepAccNet program. ProteinRep-MQA reads these files but does not
@@ -202,8 +223,8 @@ mqa-train-fusion \
 
 mqa-predict-fusion \
   --checkpoint outputs/saprot_fusion/best.pt \
-  --manifest manifests/fusion_test.csv \
-  --output outputs/saprot_fusion_test
+  --manifest manifests/fusion_predict.csv \
+  --output outputs/saprot_fusion_predictions
 ```
 
 Fusion prediction writes `predictions.csv` with one row per protein model,
@@ -225,35 +246,41 @@ The final flag is required only for trusted historical DeepAccNet checkpoints
 that contain NumPy training-history objects and cannot use PyTorch's restricted
 weights-only loader.
 
-## TM-score Prediction
+## Framework A · TM-score
 
-The TM-score models are trained separately for the two frameworks:
-
-- **Framework A (standalone)** averages the scalar outputs of a residue-wise
-  MLP over each decoy. Validation and inference clip the pooled score to
-  `[0, 1]`.
-- **Framework B (fusion)** mean-pools the final pairwise ResNet features across
-  both residue axes. A `128 → 64 → 1` head with ELU and a final sigmoid outputs
-  one score per decoy. The same task also supports an unaugmented DeepAccNet
-  baseline.
+The standalone predictor averages the scalar outputs of a residue-wise MLP
+over each candidate model. Validation and prediction clip the resulting
+TM-score to `[0, 1]`.
 
 ```bash
 mqa-train-tm --framework standalone --feature esm3 \
   --train-manifest manifests/tm_head_train.csv --valid-manifest manifests/tm_head_valid.csv \
   --output outputs/esm3_tm
 
+mqa-predict-tm --checkpoint outputs/esm3_tm/best.pt \
+  --manifest manifests/tm_head_predict.csv --output outputs/esm3_tm_predictions
+```
+
+## Framework B · TM-score
+
+The fusion predictor mean-pools the final pairwise ResNet features across both
+residue axes. A `128 → 64 → 1` head with ELU and a final sigmoid outputs one
+TM-score per candidate model. An unaugmented DeepAccNet baseline is also
+available.
+
+```bash
 mqa-train-tm --framework fusion --feature esm3 \
   --train-manifest manifests/tm_fusion_train.csv --valid-manifest manifests/tm_fusion_valid.csv \
   --output outputs/esm3_fusion_tm
 
 mqa-predict-tm --checkpoint outputs/esm3_fusion_tm/best.pt \
-  --manifest manifests/tm_fusion_test.csv --output outputs/esm3_fusion_tm_test
+  --manifest manifests/tm_fusion_predict.csv --output outputs/esm3_fusion_tm_predictions
 ```
 
-Use `mqa-predict-tm` with the corresponding `best.pt` and manifest for either
-framework. Predictions appear in `predictions.csv`, with one `pred_tm_score`
-per decoy. See the [TM-score workflow](docs/tm_score.md) for manifest formats,
-training settings, and legacy checkpoint usage.
+For both frameworks, `predictions.csv` contains one `pred_tm_score` per
+candidate model. Prediction manifests can omit the `tm_score` column.
+The [TM-score workflow](docs/tm_score.md) gives the manifest formats,
+training settings, and legacy checkpoint options.
 
 ## Model Weights
 
@@ -270,14 +297,14 @@ DeepAccNet fusion models are in [`weights/fusion/`](weights/fusion/).
 # Predict residue-level lDDT with DeepAccNet and ESM-3 features.
 mqa-predict-fusion \
   --checkpoint weights/fusion/esm3.pt \
-  --manifest manifests/fusion_test.csv \
-  --output outputs/esm3_fusion_test
+  --manifest manifests/fusion_predict.csv \
+  --output outputs/esm3_fusion_predictions
 
-# Evaluate residue-level lDDT predictions from ProstT5 features.
-mqa-test-head \
-  --checkpoint weights/head/prostt5.pt \
-  --manifest manifests/prostt5_test.csv \
-  --output outputs/prostt5_head_test
+# Predict residue-level lDDT from ESM-3 features.
+mqa-predict-head \
+  --checkpoint weights/head/esm3.pt \
+  --manifest manifests/esm3_predict.csv \
+  --output outputs/esm3_head_predictions
 ```
 
 ### TM-score checkpoints
