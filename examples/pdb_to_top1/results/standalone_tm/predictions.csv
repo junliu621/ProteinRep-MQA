@@ -1,0 +1,4 @@
+target,decoy,pred_tm_score,tm_score
+1D3Z,model_01,0.8690698742866516,
+1D3Z,model_05,0.8725547790527344,
+1D3Z,model_10,0.865925133228302,

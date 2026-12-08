@@ -1,0 +1,2 @@
+target,decoy,n_residues,global_lddt,prediction_file
+1D3Z,model_01,76,0.9568594694137573,1D3Z/model_01.npz

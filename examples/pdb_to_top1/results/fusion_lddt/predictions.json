@@ -1,0 +1,23 @@
+[
+  {
+    "target": "1D3Z",
+    "decoy": "model_01",
+    "n_residues": 76,
+    "global_lddt": 0.9568594694137573,
+    "prediction_file": "1D3Z/model_01.npz"
+  },
+  {
+    "target": "1D3Z",
+    "decoy": "model_05",
+    "n_residues": 76,
+    "global_lddt": 0.9553591012954712,
+    "prediction_file": "1D3Z/model_05.npz"
+  },
+  {
+    "target": "1D3Z",
+    "decoy": "model_10",
+    "n_residues": 76,
+    "global_lddt": 0.9390856027603149,
+    "prediction_file": "1D3Z/model_10.npz"
+  }
+]

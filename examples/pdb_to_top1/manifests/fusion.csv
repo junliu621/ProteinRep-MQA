@@ -1,0 +1,4 @@
+target,decoy,feature,embedding
+1D3Z,model_01,../features/deepaccnet/1D3Z/model_01.features.npz,../features/saprot/1D3Z/model_01.npz
+1D3Z,model_05,../features/deepaccnet/1D3Z/model_05.features.npz,../features/saprot/1D3Z/model_05.npz
+1D3Z,model_10,../features/deepaccnet/1D3Z/model_10.features.npz,../features/saprot/1D3Z/model_10.npz
