@@ -170,11 +170,8 @@ and the individual residue scores to `residue_scores.csv` and per-model NPZ
 files. Embeddings produced by `mqa-extract` are already residue-aligned. For
 legacy arrays that include a token at each end, pass `--trim-terminal-tokens`.
 
-Use `--head linear` for the additional `Linear(D, 1)` baseline. For an old
-state-dict-only checkpoint, add its representation name, for example
-`--feature esm3`. The existing ESM-3, SaProt, ProstT5, ESM-IF1, and ProteinMPNN
-head weights are supported without conversion. No historical standalone ESM-2
-head is claimed here.
+For an older state-dict-only checkpoint, supply the matching feature name with
+`--feature`.
 
 ## Framework B · lDDT
 
@@ -264,25 +261,10 @@ when exactly one of these is present. Use `--score-column` to choose a
 prediction column explicitly if needed. Selection uses predicted scores and
 requires no reference labels or native structures.
 
-### Example prediction tables
-
-The files in [examples/top1](examples/top1/) contain synthetic predictions
-for two targets. You can run these commands immediately after installation.
-
-```bash
-mqa-select-top1 --predictions examples/top1/tm_predictions.csv \
-  --output outputs/example_tm_top1.csv
-
-mqa-select-top1 --predictions examples/top1/standalone_lddt_predictions.csv \
-  --output outputs/example_standalone_lddt_top1.csv
-
-mqa-select-top1 --predictions examples/top1/fusion_lddt_predictions.csv \
-  --output outputs/example_fusion_lddt_top1.csv
-```
-
-The TM-score example selects `model_2` for `target_1` and `model_1` for
-`target_2`. To rank your own candidates, pass the `predictions.csv` produced
-by your prediction command.
+The selector is also available as a single Python script,
+[`src/mqa/select_top1.py`](src/mqa/select_top1.py). The
+[PDB-to-Top-1 example](examples/pdb_to_top1/) includes input structures,
+extracted features, manifests, model predictions, and the selected candidates.
 
 ## Model Weights
 
